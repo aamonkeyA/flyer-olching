@@ -152,7 +152,7 @@ function segd(p,a,b){const ax=(a[1]-p[1])*74200,ay=(a[0]-p[0])*110574,bx=(b[1]-p
 function styleDot(m){const on=sel===null||(m._z===sel&&show(m._t)),dn=hdone.has(m._i);m.setStyle({fillColor:dn?'#b9c0c6':m._fc,color:dn?'#b9c0c6':m._sc,fillOpacity:on?(dn?.75:.95):.2,opacity:on?1:.2})}
 const housesOf=(zi,k)=>dots.filter(m=>m._z===zi&&m._t===k);
 const openOf=(zi,k)=>{const h=housesOf(zi,k);return[h.filter(m=>!hdone.has(m._i)).length,h.length]};
-function say(t){try{if($('say').checked&&window.speechSynthesis){const u=new SpeechSynthesisUtterance(t);u.lang='de-DE';speechSynthesis.cancel();speechSynthesis.speak(u)}}catch(e){}}
+function say(t){try{if(!$('say').checked)return;if(window.AndroidGps){AndroidGps.say(t);return}if(window.speechSynthesis){const u=new SpeechSynthesisUtterance(t);u.lang='de-DE';speechSynthesis.cancel();speechSynthesis.speak(u)}}catch(e){}}
 const saveDone=()=>{try{localStorage.setItem(KEY,JSON.stringify([...done]))}catch(e){}};
 const q=()=>+$('q').value/100;
 const lighten=(hex,f)=>{const n=parseInt(hex.slice(1),16),c=[n>>16,n>>8&255,n&255].map(v=>Math.round(v+(255-v)*f));return'rgb('+c.join(',')+')'};
@@ -218,26 +218,39 @@ function initMap(){
 }
 let gpsOn=false,gpsFollow=false;
 function setFollow(v){gpsFollow=v;const b=$('gpsbtn');if(b&&gpsOn)b.textContent=v?'Karte folgt dir':'Zu mir springen'}
+const NATIVE=!!window.AndroidGps;
+let stopGps=()=>{};
 function initGps(){
   const b=document.createElement('button');b.type='button';b.className='gps';b.id='gpsbtn';b.textContent='Mein Standort';
   $('map').appendChild(b);L.DomEvent.disableClickPropagation(b);
-  let dot,acc,watch=null,first=true,lock=null;
-  const keepAwake=()=>{if(navigator.wakeLock)navigator.wakeLock.request('screen').then(l=>{lock=l}).catch(()=>{})};
-  document.addEventListener('visibilitychange',()=>{if(gpsOn&&document.visibilityState==='visible')keepAwake()});
+  let dot,acc,watch=null,first=true,lastSeq=0;
+  const keepAwake=()=>{if(!NATIVE&&navigator.wakeLock)navigator.wakeLock.request('screen').catch(()=>{})};
+  const onFix=(la,lo,ac)=>{
+    const ll=[la,lo];
+    if(!dot){acc=L.circle(ll,{radius:ac,interactive:false,stroke:false,fillColor:'#1a73e8',fillOpacity:.15}).addTo(map);
+      dot=L.circleMarker(ll,{radius:8,interactive:false,color:'#fff',weight:3,fillColor:'#1a73e8',fillOpacity:1}).addTo(map)}
+    else{dot.setLatLng(ll);acc.setLatLng(ll).setRadius(ac)}
+    dot.bringToFront();
+    if(nav) trackPos(ll,ac);
+    if(first){first=false;gpsOn=true;keepAwake();map.setView(ll,Math.max(map.getZoom(),17));setFollow(true)}
+    else if(gpsFollow&&document.visibilityState==='visible')map.panTo(ll);
+  };
+  const fail=denied=>{watch=null;gpsOn=false;first=true;b.textContent=denied?'Standortzugriff wurde abgelehnt':'Standort hier nicht verfügbar'};
+  window.__onNativePos=(seq,la,lo,ac)=>{if(seq<=lastSeq)return;lastSeq=seq;onFix(la,lo,ac)};
+  window.__onNativeErr=()=>fail(true);
+  document.addEventListener('visibilitychange',()=>{
+    if(document.visibilityState!=='visible'||watch===null)return;
+    if(NATIVE){try{JSON.parse(AndroidGps.drain(String(lastSeq))).forEach(f=>window.__onNativePos(f[0],f[1],f[2],f[3]))}catch(e){}if(gpsFollow&&dot)map.panTo(dot.getLatLng())}
+    else keepAwake();
+  });
   map.on('dragstart',()=>setFollow(false));
+  stopGps=()=>{if(!NATIVE||watch===null)return;try{AndroidGps.stop()}catch(e){}watch=null;gpsOn=false;first=true;b.textContent='Mein Standort'};
   b.addEventListener('click',()=>{
     if(watch!==null){if(dot){map.setView(dot.getLatLng(),Math.max(map.getZoom(),17));setFollow(true)}return}
-    if(!navigator.geolocation){b.textContent='Standort hier nicht verfügbar';return}
     b.textContent='Standort wird gesucht …';
-    watch=navigator.geolocation.watchPosition(p=>{
-      const ll=[p.coords.latitude,p.coords.longitude];
-      if(!dot){acc=L.circle(ll,{radius:p.coords.accuracy,interactive:false,stroke:false,fillColor:'#1a73e8',fillOpacity:.15}).addTo(map);
-        dot=L.circleMarker(ll,{radius:8,interactive:false,color:'#fff',weight:3,fillColor:'#1a73e8',fillOpacity:1}).addTo(map)}
-      else{dot.setLatLng(ll);acc.setLatLng(ll).setRadius(p.coords.accuracy)}
-      dot.bringToFront();
-      if(nav) trackPos(ll,p.coords.accuracy);
-      if(first){first=false;gpsOn=true;keepAwake();map.setView(ll,Math.max(map.getZoom(),17));setFollow(true)}else if(gpsFollow)map.panTo(ll)
-    },e=>{navigator.geolocation.clearWatch(watch);watch=null;gpsOn=false;b.textContent=e.code===1?'Standortzugriff wurde abgelehnt':'Standort hier nicht verfügbar'},{enableHighAccuracy:true,maximumAge:3000});
+    if(NATIVE){watch=1;try{AndroidGps.start()}catch(e){fail(false)}return}
+    if(!navigator.geolocation){b.textContent='Standort hier nicht verfügbar';return}
+    watch=navigator.geolocation.watchPosition(p=>onFix(p.coords.latitude,p.coords.longitude,p.coords.accuracy),e=>{navigator.geolocation.clearWatch(watch);fail(e.code===1)},{enableHighAccuracy:true,maximumAge:3000});
   });
 }
 function arrows(route,col){
@@ -263,7 +276,7 @@ function startNav(k){
   const s=plan.zones[sel].tours[k].streets[0];say('Runde gestartet. Erste Straße: '+s[0]);
 }
 function stepNav(d){if(!nav||sel===null)return;const t=plan.zones[sel].tours[nav.k];nav.i=Math.min(t.streets.length-1,Math.max(0,nav.i+d));nav.p=t.streets[nav.i][6]||0;drawRoute(true);render()}
-function endNav(){nav=null;trackLine=null;drawRoute(true);render()}
+function endNav(){nav=null;trackLine=null;stopGps();drawRoute(true);render()}
 function trackPos(ll,acc){
   if(!nav||sel===null||acc>35) return;
   if(gpsFollow&&map.getZoom()<16.5) map.setView(ll,17.5,{animate:false});
@@ -275,7 +288,7 @@ function trackPos(ll,acc){
   const t=plan.zones[sel].tours[nav.k],r=t.route;
   const find=(from,maxLen)=>{let best=-1,bd=25,cum=0;for(let j=from;j<r.length-1;j++){const d=segd(ll,r[j],r[j+1]);if(d<bd-(best<0?0:6)){bd=d;best=j}cum+=dm(r[j],r[j+1]);if(cum>maxLen&&j-from>=4)break}return best};
   let j=find(nav.p,150);
-  if(j<0){nav.off++;if(nav.off>=3)j=find(0,1e9);if(j<0&&nav.off===5){try{navigator.vibrate&&navigator.vibrate([250,120,250])}catch(e){}navBar()}}
+  if(j<0){nav.off++;if(nav.off>=3)j=find(0,1e9);if(j<0&&nav.off===5){try{window.AndroidGps?AndroidGps.vibrate():navigator.vibrate&&navigator.vibrate([250,120,250])}catch(e){}navBar()}}
   if(j<0) return;
   if(nav.off>=5){nav.off=0;navBar()}
   nav.off=0;if(dm(ll,r[j+1])<10)j++;nav.p=j;
