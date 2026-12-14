@@ -82,6 +82,9 @@ a{color:var(--sign)}
 .go:focus-visible,.nb button:focus-visible{outline:2px solid var(--ink);outline-offset:2px}
 .tour li.cur{font-weight:600;background:#e3edfb;border-radius:4px}
 .sn.cur{background:var(--c);color:#fff}
+.tour p.open{color:var(--ink);font-size:13px}
+.rs{font:inherit;font-size:12px;color:var(--sign);background:none;border:0;text-decoration:underline;cursor:pointer;padding:0 0 0 6px}
+.ctrl input[type=checkbox]{accent-color:var(--sign);width:16px;height:16px;margin:0}
 .how{margin:18px 6px 0;font-size:13px;color:var(--muted);border-top:1px solid var(--line);padding-top:12px}
 .how h2{font:700 15px var(--display);color:var(--ink);margin:0 0 6px;text-transform:uppercase;letter-spacing:.05em}
 .how ol{margin:0;padding-left:18px}
@@ -119,6 +122,7 @@ a{color:var(--sign)}
     <div class="ctrl">
       <label for="q">Anteil „Keine Werbung“ <input type="range" id="q" min="10" max="45" step="1" value="25"><output id="qo" for="q">25 %</output></label>
       <label for="who">Anzeigen <select id="who"><option value="AB">Runde A und B</option><option value="A">nur Runde A</option><option value="B">nur Runde B</option></select></label>
+      <label for="say"><input type="checkbox" id="say" checked> Ansagen</label>
       <label for="pd">Stopps pro Tag <select id="pd"><option>2</option><option selected>3</option><option>4</option></select></label>
     </div>
     <div id="supply"></div>
@@ -138,6 +142,17 @@ const hm=m=>{m=Math.round(m);return m<60?m+' min':Math.floor(m/60)+' h '+String(
 const $=id=>document.getElementById(id);
 let plan,base,map,sel=null,done=new Set(),dots=[],routeLayer,labelLayer,bldLayer;
 try{done=new Set(JSON.parse(localStorage.getItem(KEY)||'[]'))}catch(e){}
+const who=()=>$('who').value,show=k=>who()==='AB'||who()==='AB'[k];
+const HKEY=KEY+'-haus',TKEY=KEY+'-spur';
+let hdone=new Set(),tracks={},trackLine=null,navHouses=[],saveT=null;
+try{hdone=new Set(JSON.parse(localStorage.getItem(HKEY)||'[]'));tracks=JSON.parse(localStorage.getItem(TKEY)||'{}')}catch(e){}
+const saveSoon=()=>{clearTimeout(saveT);saveT=setTimeout(()=>{try{localStorage.setItem(HKEY,JSON.stringify([...hdone]));localStorage.setItem(TKEY,JSON.stringify(tracks))}catch(e){}},1500)};
+const dm=(a,b)=>Math.hypot((a[0]-b[0])*110574,(a[1]-b[1])*74200);
+function segd(p,a,b){const ax=(a[1]-p[1])*74200,ay=(a[0]-p[0])*110574,bx=(b[1]-p[1])*74200,by=(b[0]-p[0])*110574,dx=bx-ax,dy=by-ay,l=dx*dx+dy*dy;let t=l?-(ax*dx+ay*dy)/l:0;t=Math.max(0,Math.min(1,t));return Math.hypot(ax+t*dx,ay+t*dy)}
+function styleDot(m){const on=sel===null||(m._z===sel&&show(m._t)),dn=hdone.has(m._i);m.setStyle({fillColor:dn?'#b9c0c6':m._fc,color:dn?'#b9c0c6':m._sc,fillOpacity:on?(dn?.75:.95):.2,opacity:on?1:.2})}
+const housesOf=(zi,k)=>dots.filter(m=>m._z===zi&&m._t===k);
+const openOf=(zi,k)=>{const h=housesOf(zi,k);return[h.filter(m=>!hdone.has(m._i)).length,h.length]};
+function say(t){try{if($('say').checked&&window.speechSynthesis){const u=new SpeechSynthesisUtterance(t);u.lang='de-DE';speechSynthesis.cancel();speechSynthesis.speak(u)}}catch(e){}}
 const saveDone=()=>{try{localStorage.setItem(KEY,JSON.stringify([...done]))}catch(e){}};
 const q=()=>+$('q').value/100;
 const lighten=(hex,f)=>{const n=parseInt(hex.slice(1),16),c=[n>>16,n>>8&255,n&255].map(v=>Math.round(v+(255-v)*f));return'rgb('+c.join(',')+')'};
@@ -174,13 +189,13 @@ function initMap(){
   L.polyline(base.roads.major||[],{...ni,color:'#b79a4a',weight:5.5}).addTo(map);
   L.polyline(base.roads.major||[],{...ni,color:'#f6e3a1',weight:3.8}).addTo(map);
   L.polyline(base.rail,{...ni,color:'#5d6670',weight:2,dashArray:'8 4'}).addTo(map);
-  plan.pts.forEach(p=>{
+  plan.pts.forEach((p,idx)=>{
     const zi=p[2];
     if(zi===-2) return;
     const z=zi>=0?plan.zones[zi]:null;
     const col=z?(p[3]?lighten(z.color,.45):z.color):'#8d969e';
     const m=L.circleMarker([p[0],p[1]],{interactive:false,radius:3,stroke:!!(z&&p[3]),color:z?z.color:'#8d969e',weight:1,fillColor:col,fillOpacity:.95}).addTo(map);
-    m._z=zi;m._t=p[3];m._u=p[4];dots.push(m);
+    m._z=zi;m._t=p[3];m._u=p[4];m._i=idx;m._fc=col;m._sc=z?z.color:'#8d969e';dots.push(m);if(hdone.has(idx))styleDot(m);
   });
   routeLayer=L.layerGroup().addTo(map);
   labelLayer=L.layerGroup(base.labels.map(l=>L.marker([l[1],l[2]],{interactive:false,keyboard:false,icon:L.divIcon({className:'',iconSize:[0,0],html:'<span class="sl" style="transform:translate(-50%,-50%) rotate('+l[3]+'deg)">'+esc(l[0])+'</span>'})})));
@@ -193,8 +208,10 @@ function initMap(){
   map.on('click',e=>{
     let best=null,bd=22;
     const cp=map.latLngToContainerPoint(e.latlng);
-    dots.forEach(m=>{if(m._z<0)return;const d=cp.distanceTo(map.latLngToContainerPoint(m.getLatLng()));if(d<bd){bd=d;best=m._z}});
-    if(best!==null) select(best);
+    dots.forEach(m=>{if(m._z<0)return;const d=cp.distanceTo(map.latLngToContainerPoint(m.getLatLng()));if(d<bd){bd=d;best=m}});
+    if(!best) return;
+    if(sel!==null&&best._z===sel&&show(best._t)){hdone.has(best._i)?hdone.delete(best._i):hdone.add(best._i);styleDot(best);saveSoon();render()}
+    else select(best._z);
   });
   map.fitBounds(L.latLngBounds(plan.pts.filter(p=>p[2]>=0).map(p=>[p[0],p[1]])),{padding:[12,12]});
   onZoom();
@@ -218,6 +235,7 @@ function initGps(){
         dot=L.circleMarker(ll,{radius:8,interactive:false,color:'#fff',weight:3,fillColor:'#1a73e8',fillOpacity:1}).addTo(map)}
       else{dot.setLatLng(ll);acc.setLatLng(ll).setRadius(p.coords.accuracy)}
       dot.bringToFront();
+      if(nav) trackPos(ll,p.coords.accuracy);
       if(first){first=false;gpsOn=true;keepAwake();map.setView(ll,Math.max(map.getZoom(),17));setFollow(true)}else if(gpsFollow)map.panTo(ll)
     },e=>{navigator.geolocation.clearWatch(watch);watch=null;gpsOn=false;b.textContent=e.code===1?'Standortzugriff wurde abgelehnt':'Standort hier nicht verfügbar'},{enableHighAccuracy:true,maximumAge:3000});
   });
@@ -236,12 +254,34 @@ function arrows(route,col){
     acc-=len;
   }
 }
-const who=()=>$('who').value,show=k=>who()==='AB'||who()==='AB'[k];
 let nav=null;
 function legOf(t,i){const a=t.streets[i][6]||0,b=i+1<t.streets.length?t.streets[i+1][6]:t.route.length-1;return t.route.slice(a,Math.max(b,a)+1)}
-function startNav(k){$('who').value='AB'[k];nav={k:k,i:0};drawRoute(true);render()}
-function stepNav(d){if(!nav||sel===null)return;const n=plan.zones[sel].tours[nav.k].streets.length;nav.i=Math.min(n-1,Math.max(0,nav.i+d));drawRoute(true);render()}
-function endNav(){nav=null;drawRoute(true);render()}
+function startNav(k){
+  $('who').value='AB'[k];nav={k:k,i:0,p:0,off:0};navHouses=housesOf(sel,k);
+  const g=$('gpsbtn');if(g){if(!gpsOn)g.click();else setFollow(true)}
+  drawRoute(true);render();
+  const s=plan.zones[sel].tours[k].streets[0];say('Runde gestartet. Erste Straße: '+s[0]);
+}
+function stepNav(d){if(!nav||sel===null)return;const t=plan.zones[sel].tours[nav.k];nav.i=Math.min(t.streets.length-1,Math.max(0,nav.i+d));nav.p=t.streets[nav.i][6]||0;drawRoute(true);render()}
+function endNav(){nav=null;trackLine=null;drawRoute(true);render()}
+function trackPos(ll,acc){
+  if(!nav||sel===null||acc>35) return;
+  if(gpsFollow&&map.getZoom()<16.5) map.setView(ll,17.5,{animate:false});
+  const key=plan.zones[sel].id+'-'+nav.k,tr=tracks[key]||(tracks[key]=[]),last=tr[tr.length-1];
+  if(!last||dm(last,ll)>8){tr.push([+ll[0].toFixed(5),+ll[1].toFixed(5)]);if(trackLine)trackLine.addLatLng(ll);saveSoon()}
+  let ch=false;
+  navHouses.forEach(m=>{if(!hdone.has(m._i)){const q=m.getLatLng();if(dm(ll,[q.lat,q.lng])<=20){hdone.add(m._i);styleDot(m);ch=true}}});
+  if(ch){saveSoon();navBar()}
+  const t=plan.zones[sel].tours[nav.k],r=t.route;
+  const find=(from,maxLen)=>{let best=-1,bd=25,cum=0;for(let j=from;j<r.length-1;j++){const d=segd(ll,r[j],r[j+1]);if(d<bd-(best<0?0:6)){bd=d;best=j}cum+=dm(r[j],r[j+1]);if(cum>maxLen&&j-from>=4)break}return best};
+  let j=find(nav.p,150);
+  if(j<0){nav.off++;if(nav.off>=3)j=find(0,1e9);if(j<0&&nav.off===5){try{navigator.vibrate&&navigator.vibrate([250,120,250])}catch(e){}navBar()}}
+  if(j<0) return;
+  if(nav.off>=5){nav.off=0;navBar()}
+  nav.off=0;if(dm(ll,r[j+1])<10)j++;nav.p=j;
+  let i=0;t.streets.forEach((s,x)=>{if((s[6]||0)<=j)i=x});
+  if(i!==nav.i){nav.i=i;drawRoute(false);render();const s=t.streets[i];say('Weiter: '+s[0]+', Hausnummern '+s[1].replace('–',' bis '))}
+}
 function initNav(){
   const el=document.createElement('div');el.id='nav';el.hidden=true;
   el.innerHTML='<div class="nt"><b id="navt"></b><span id="navs"></span></div><div class="nb"><button type="button" id="np">Zurück</button><button type="button" id="nn">Weiter</button><button type="button" id="nx">Beenden</button></div>';
@@ -254,25 +294,27 @@ function navBar(){
   const z=plan.zones[sel],t=z.tours[nav.k],s=t.streets[nav.i],nx=t.streets[nav.i+1];
   el.hidden=false;
   $('navt').textContent=(nav.i+1)+' von '+t.streets.length+' · '+s[0]+' '+s[1];
-  $('navs').textContent=s[2]+' Briefkästen · danach '+(nx?nx[0]:'zurück zum Auto, '+z.park.label);
+  const oc=openOf(sel,nav.k);
+  $('navs').textContent=(nav.off>=5?'Abseits der Route · ':'')+'danach '+(nx?nx[0]:'zurück zum Auto')+' · offen '+oc[0]+' von '+oc[1]+' Häusern';
   $('np').disabled=nav.i===0;$('nn').disabled=!nx;
 }
 function drawRoute(fit){
   routeLayer.clearLayers();
-  dots.forEach(m=>{const on=sel===null||(m._z===sel&&show(m._t));m.setStyle({fillOpacity:on?.95:.2,opacity:on?1:.2})});
+  dots.forEach(styleDot);
   if(sel===null) return;
   const z=plan.zones[sel],col='#18222d',ni={interactive:false};
   let b=L.latLngBounds([z.park.ll]);
   z.tours.forEach((t,k)=>{
     if(!show(k)) return;
     if(nav){
-      const leg=legOf(t,nav.i);
-      L.polyline(t.route,{...ni,color:col,weight:2,opacity:.28}).addTo(routeLayer);
+      const leg=legOf(t,nav.i),nxt=nav.i+1<t.streets.length?legOf(t,nav.i+1):null;
+      L.polyline(t.route,{...ni,color:col,weight:2,opacity:.25}).addTo(routeLayer);
+      if(nxt){L.polyline(nxt,{...ni,color:'#fff',weight:7,opacity:.9}).addTo(routeLayer);L.polyline(nxt,{...ni,color:'#5b6876',weight:3.5,lineCap:'round'}).addTo(routeLayer);arrows(nxt,'#5b6876')}
       L.polyline(leg,{...ni,color:'#fff',weight:9,opacity:.95}).addTo(routeLayer);
       L.polyline(leg,{...ni,color:col,weight:4.5,lineCap:'round'}).addTo(routeLayer);
       arrows(leg,col);
       L.circleMarker(leg[0],{...ni,radius:7,color:'#fff',weight:2.5,fillColor:'#1f7a4d',fillOpacity:1}).addTo(routeLayer);
-      b=L.latLngBounds(leg);
+      b=L.latLngBounds(leg);if(nxt)b.extend(L.latLngBounds(nxt));
     }else{
       L.polyline(t.route,{...ni,color:'#fff',weight:6.5,opacity:.9}).addTo(routeLayer);
       L.polyline(t.route,{...ni,color:col,weight:3.2,dashArray:k?'2 7':null,lineCap:'round'}).addTo(routeLayer);
@@ -280,6 +322,11 @@ function drawRoute(fit){
       b.extend(L.latLngBounds(t.route));
     }
     t.streets.forEach((s,j)=>{if(s.length>5)L.marker([s[4],s[5]],{interactive:false,keyboard:false,icon:L.divIcon({className:'',iconSize:[0,0],html:'<span class="sn'+(nav&&nav.i===j?' cur':'')+'" style="--c:'+col+'">'+(j+1)+'</span>'})}).addTo(routeLayer)});
+  });
+  z.tours.forEach((t,k)=>{
+    if(!show(k)) return;
+    const tr=tracks[z.id+'-'+k]||[],mine=nav&&nav.k===k;
+    if(tr.length>1||mine){const l=L.polyline(tr,{...ni,color:'#1a73e8',weight:4,opacity:.6}).addTo(routeLayer);if(mine)trackLine=l}
   });
   if(fit&&!(nav&&gpsFollow)){setFollow(false);map.fitBounds(b,{padding:[45,45],maxZoom:nav?18:17})}
 }
@@ -290,7 +337,7 @@ function onZoom(){
   z>=16?labelLayer.addTo(map):labelLayer.remove();
 }
 function select(i){
-  nav=null;
+  nav=null;trackLine=null;
   sel=sel===i?null:i;
   drawRoute(true);
   render();
@@ -325,7 +372,7 @@ function render(){
           +'<a href="https://www.google.com/maps/dir/?api=1&travelmode=driving&destination='+z.park.ll[0]+','+z.park.ll[1]+'" target="_blank" rel="noopener">Hinfahren mit Google Maps</a></div><div class="tours'+(who()==='AB'?'':' one')+'">';
         z.tours.forEach((t,k)=>{
           if(!show(k)) return;
-          h+='<div class="tour"><h3><i style="--c:#18222d"'+(k?' class="b"':'')+'></i>Person '+'AB'[k]+'</h3><p>'+hm(t.min)+' · '+String(t.km).replace('.',',')+' km · '+nf((k?fb:fa)*1.08)+' Flyer mitnehmen</p>'+(nav?'':'<button class="go" type="button" data-k="'+k+'">Runde '+'AB'[k]+' starten</button>')+'<ol>'
+          h+='<div class="tour"><h3><i style="--c:#18222d"'+(k?' class="b"':'')+'></i>Person '+'AB'[k]+'</h3><p>'+hm(t.min)+' · '+String(t.km).replace('.',',')+' km · '+nf((k?fb:fa)*1.08)+' Flyer mitnehmen</p>'+(nav?'':'<button class="go" type="button" data-k="'+k+'">Runde '+'AB'[k]+' starten</button>')+(o=>'<p class="open">Offen: <b>'+o[0]+'</b> von '+o[1]+' Häusern'+(o[0]<o[1]&&!nav?' <button class="rs" type="button" data-r="'+k+'">zurücksetzen</button>':'')+'</p>')(openOf(sel,k))+'<ol>'
             +t.streets.map((s,j)=>'<li data-s="'+j+'"'+(nav&&nav.i===j?' class="cur"':'')+'>'+esc(s[0])+' '+esc(s[1])+' <small>· '+s[2]+' Bk.</small></li>').join('')+'</ol></div>';
         });
         h+='</div></div>';
@@ -337,14 +384,15 @@ function render(){
     +'<li>Am Parkpunkt abstellen, jeder nimmt die Flyer für seine Runde plus etwa 8 % Reserve.</li>'
     +'<li>Die Straßen in der Reihenfolge der Liste ablaufen. In Wohnstraßen im Zickzack beide Seiten mitnehmen, an Hauptstraßen erst die eine, dann die andere Seite.</li>'
     +'<li>Briefkästen mit „Keine Werbung“ auslassen, Firmen ebenfalls.</li>'
-    +'<li>„Runde starten“ führt Straße für Straße durch die Runde. Die Karte zeigt das aktuelle Stück vom grünen Punkt aus, „Weiter“ springt zur nächsten Straße.</li>'
+    +'<li>„Runde starten“ führt Straße für Straße durch die Runde: schwarz ist das aktuelle Stück, grau das nächste. Mit Standort schaltet die Karte selbst weiter und sagt die nächste Straße an, ohne Standort tippst du auf „Weiter“.</li>'
+    +'<li>Während die Runde läuft, wird dein Weg blau aufgezeichnet. Jedes Haus, an dem du auf 20 Meter vorbeikommst, wird grau. Farbig bleibt, was noch offen ist. Ein Tipp auf ein Haus hakt es von Hand ab oder wieder an.</li>'
     +'<li>Die Zahlen auf der Karte sind die Straßen in der Reihenfolge der Liste, die Pfeile zeigen die Laufrichtung.</li>'
     +'<li>Beide Runden enden wieder am Auto. Wer früher fertig ist, läuft der anderen Runde vom Ende her entgegen.</li></ol>'
     +'<p>Große Punkte sind Mehrfamilienhäuser. Graue Punkte sind '+nf(plan.meta.scattered)+' Briefkästen in Randlage (östliche Ortsteile um Graßlfing und Einzelhöfe), die zu Fuß zu viel Weg kosten. Sie sind nicht eingeplant. Fahrt sie am Ende mit dem Auto ab, wenn Flyer übrig sind. „Bk.“ ist die geschätzte Zahl der Briefkästen aus Gebäudegröße und Gebäudetyp, die echte Zahl kann je Haus abweichen.</p></div>';
   $('list').innerHTML=h;
   navBar();
 }
-$('list').addEventListener('click',e=>{const g=e.target.closest('.go');if(g){startNav(+g.dataset.k);return}const li=e.target.closest('li[data-s]');if(li&&nav){nav.i=+li.dataset.s;drawRoute(true);render();return}const b=e.target.closest('.zh');if(b)select(+b.dataset.i)});
+$('list').addEventListener('click',e=>{const rs=e.target.closest('.rs');if(rs&&sel!==null){const k=+rs.dataset.r;housesOf(sel,k).forEach(m=>hdone.delete(m._i));delete tracks[plan.zones[sel].id+'-'+k];saveSoon();drawRoute(false);render();return}const g=e.target.closest('.go');if(g){startNav(+g.dataset.k);return}const li=e.target.closest('li[data-s]');if(li&&nav){nav.i=+li.dataset.s;drawRoute(true);render();return}const b=e.target.closest('.zh');if(b)select(+b.dataset.i)});
 $('list').addEventListener('change',e=>{const c=e.target;if(c.dataset&&c.dataset.id){const id=+c.dataset.id;c.checked?done.add(id):done.delete(id);saveDone();render()}});
 $('q').addEventListener('input',()=>plan&&render());
 $('pd').addEventListener('change',()=>plan&&render());
