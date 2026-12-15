@@ -83,6 +83,16 @@ a{color:var(--sign)}
 .tour li.cur{font-weight:600;background:#e3edfb;border-radius:4px}
 .sn.cur{background:var(--c);color:#fff}
 .tour p.open{color:var(--ink);font-size:13px}
+#sync{font-size:13px;display:flex;flex-direction:column;gap:6px}
+.syrow{display:flex;flex-wrap:wrap;gap:8px;align-items:center}
+.syrow label{display:flex;align-items:center;gap:6px}
+#me{font:inherit;width:8.5em;padding:5px 6px;border:1px solid var(--line);border-radius:4px}
+#sync button{font:inherit;font-weight:600;padding:6px 10px;border:1px solid var(--sign);border-radius:5px;background:#fff;color:var(--sign);cursor:pointer}
+#sync #syout{background:var(--sign);color:#fff}
+#symsg:empty,#sylist:empty{display:none}
+#symsg{color:var(--ok);font-weight:600}#symsg.bad{color:var(--warn)}
+#sylist i{display:inline-block;width:14px;height:4px;border-radius:2px;background:#8e24aa;vertical-align:middle;margin-right:6px}
+#sylist button{font:inherit;font-size:12px;color:var(--sign);background:none;border:0;text-decoration:underline;cursor:pointer;padding:0 0 0 6px}
 .rs{font:inherit;font-size:12px;color:var(--sign);background:none;border:0;text-decoration:underline;cursor:pointer;padding:0 0 0 6px}
 .ctrl input[type=checkbox]{accent-color:var(--sign);width:16px;height:16px;margin:0}
 .how{margin:18px 6px 0;font-size:13px;color:var(--muted);border-top:1px solid var(--line);padding-top:12px}
@@ -126,6 +136,12 @@ a{color:var(--sign)}
       <label for="pd">Stopps pro Tag <select id="pd"><option>2</option><option selected>3</option><option>4</option></select></label>
     </div>
     <div id="supply"></div>
+    <div id="sync">
+      <div class="syrow"><label for="me">Mein Name <input type="text" id="me" maxlength="20" autocomplete="off" placeholder="z. B. Marc"></label>
+      <button type="button" id="syout">Stand teilen</button><button type="button" id="syin">Stand einlesen</button></div>
+      <input type="file" id="syfile" hidden>
+      <div id="symsg"></div><div id="sylist"></div>
+    </div>
   </header>
   <div id="list"><p id="err">Plan wird geladen …</p></div>
 </aside>
@@ -149,15 +165,21 @@ try{hdone=new Set(JSON.parse(localStorage.getItem(HKEY)||'[]'));tracks=JSON.pars
 const saveNow=()=>{clearTimeout(saveT);try{localStorage.setItem(HKEY,JSON.stringify([...hdone]));localStorage.setItem(TKEY,JSON.stringify(tracks))}catch(e){}};
 const saveSoon=()=>{clearTimeout(saveT);saveT=setTimeout(saveNow,1500)};
 addEventListener('pagehide',saveNow);document.addEventListener('visibilitychange',()=>{if(document.visibilityState==='hidden')saveNow()});
+const FKEY=KEY+'-fremd',DKEY=KEY+'-geraet',NKEY=KEY+'-name';
+let remote={},rdone=new Set(),dev='';
+try{remote=JSON.parse(localStorage.getItem(FKEY)||'{}')||{}}catch(e){remote={}}
+try{dev=localStorage.getItem(DKEY)||'';if(!dev){dev=Date.now().toString(36)+Math.random().toString(36).slice(2,8);localStorage.setItem(DKEY,dev)}}catch(e){dev=dev||'x'+Math.random().toString(36).slice(2,8)}
+const reRemote=()=>{rdone=new Set();Object.values(remote).forEach(r=>(r.h||[]).forEach(i=>rdone.add(i)))};reRemote();
+const isDone=i=>hdone.has(i)||rdone.has(i);
 let walkLayer,walkLines={};
 function walkLine(key){if(!walkLines[key])walkLines[key]=L.polyline(tracks[key]||[],{interactive:false,color:'#1a73e8',weight:4,opacity:.7}).addTo(walkLayer);return walkLines[key]}
-function drawWalks(){walkLayer.clearLayers();walkLines={};Object.keys(tracks).forEach(k=>{if(tracks[k]&&tracks[k].length>1)walkLine(k)})}
+function drawWalks(){walkLayer.clearLayers();walkLines={};Object.values(remote).forEach(r=>Object.values(r.s||{}).forEach(t=>{if(t&&t.length>1)L.polyline(t,{interactive:false,color:'#8e24aa',weight:4,opacity:.6}).addTo(walkLayer)}));Object.keys(tracks).forEach(k=>{if(tracks[k]&&tracks[k].length>1)walkLine(k)})}
 const hcache={};
 const dm=(a,b)=>Math.hypot((a[0]-b[0])*110574,(a[1]-b[1])*74200);
 function segd(p,a,b){const ax=(a[1]-p[1])*74200,ay=(a[0]-p[0])*110574,bx=(b[1]-p[1])*74200,by=(b[0]-p[0])*110574,dx=bx-ax,dy=by-ay,l=dx*dx+dy*dy;let t=l?-(ax*dx+ay*dy)/l:0;t=Math.max(0,Math.min(1,t));return Math.hypot(ax+t*dx,ay+t*dy)}
-function styleDot(m){const on=sel===null||(m._z===sel&&show(m._t)),dn=hdone.has(m._i);m.setStyle({fillColor:dn?'#b9c0c6':m._fc,color:dn?'#b9c0c6':m._sc,fillOpacity:on?(dn?.75:.95):.2,opacity:on?1:.2})}
+function styleDot(m){const on=sel===null||(m._z===sel&&show(m._t)),dn=isDone(m._i);m.setStyle({fillColor:dn?'#b9c0c6':m._fc,color:dn?'#b9c0c6':m._sc,fillOpacity:on?(dn?.75:.95):.2,opacity:on?1:.2})}
 const housesOf=(zi,k)=>hcache[zi+'-'+k]||(hcache[zi+'-'+k]=dots.filter(m=>m._z===zi&&m._t===k));
-const openOf=(zi,k)=>{const h=housesOf(zi,k);return[h.filter(m=>!hdone.has(m._i)).length,h.length]};
+const openOf=(zi,k)=>{const h=housesOf(zi,k);return[h.filter(m=>!isDone(m._i)).length,h.length]};
 function say(t){try{if(!$('say').checked)return;if(window.AndroidGps){AndroidGps.say(t);return}if(window.speechSynthesis){const u=new SpeechSynthesisUtterance(t);u.lang='de-DE';speechSynthesis.cancel();speechSynthesis.speak(u)}}catch(e){}}
 const saveDone=()=>{try{localStorage.setItem(KEY,JSON.stringify([...done]))}catch(e){}};
 const q=()=>+$('q').value/100;
@@ -201,7 +223,7 @@ function initMap(){
     const z=zi>=0?plan.zones[zi]:null;
     const col=z?(p[3]?lighten(z.color,.45):z.color):'#8d969e';
     const m=L.circleMarker([p[0],p[1]],{interactive:false,radius:3,stroke:!!(z&&p[3]),color:z?z.color:'#8d969e',weight:1,fillColor:col,fillOpacity:.95}).addTo(map);
-    m._z=zi;m._t=p[3];m._u=p[4];m._i=idx;m._fc=col;m._sc=z?z.color:'#8d969e';dots.push(m);if(hdone.has(idx))styleDot(m);
+    m._z=zi;m._t=p[3];m._u=p[4];m._i=idx;m._fc=col;m._sc=z?z.color:'#8d969e';dots.push(m);if(isDone(idx))styleDot(m);
   });
   walkLayer=L.layerGroup().addTo(map);drawWalks();
   routeLayer=L.layerGroup().addTo(map);
@@ -408,6 +430,36 @@ function render(){
   $('list').innerHTML=h;
   navBar();
 }
+const r5=t=>t.map(q=>[Math.round(q[0]*1e5)/1e5,Math.round(q[1]*1e5)/1e5]);
+const okTrack=t=>Array.isArray(t)&&t.every(q=>Array.isArray(q)&&q.length>=2&&isFinite(q[0])&&isFinite(q[1]));
+const syMsg=(t,bad)=>{const m=$('symsg');m.textContent=t;m.className=bad?'bad':''};
+const when=t=>new Date(t).toLocaleString('de-DE',{day:'2-digit',month:'2-digit',hour:'2-digit',minute:'2-digit'});
+function syList(){$('sylist').innerHTML=Object.keys(remote).map(d=>{const r=remote[d];return'<div><i></i>'+esc(r.n||'Partner')+': '+nf((r.h||[]).length)+' Häuser, Stand '+esc(when(r.t))+'<button type="button" data-d="'+esc(d)+'">entfernen</button></div>'}).join('')}
+function refreshAll(){reRemote();try{localStorage.setItem(FKEY,JSON.stringify(remote))}catch(e){}syList();if(plan&&walkLayer){dots.forEach(styleDot);drawWalks();if(nav)trackLine=walkLine(plan.zones[sel].id+'-'+nav.k);render()}}
+function exportState(){saveNow();const s={};Object.keys(tracks).forEach(k=>{if(tracks[k]&&tracks[k].length>1)s[k]=r5(tracks[k])});return JSON.stringify({app:'flyer-olching',v:1,dev:dev,n:$('me').value.trim()||'Partner',t:Date.now(),h:[...hdone],s:s})}
+window.__onImport=function(txt){
+  let d;try{d=JSON.parse(txt)}catch(e){d=null}
+  if(!d||d.app!=='flyer-olching'||!Array.isArray(d.h)||!d.s||typeof d.s!=='object'){syMsg('Das ist keine Stand-Datei aus dieser App.',true);return false}
+  const h=d.h.filter(i=>Number.isInteger(i)&&i>=0),s={};Object.keys(d.s).forEach(k=>{if(okTrack(d.s[k]))s[k]=d.s[k].map(q=>[+q[0],+q[1]])});
+  const nm=String(d.n||'Partner').slice(0,20);
+  if(d.dev===dev){h.forEach(i=>hdone.add(i));Object.keys(s).forEach(k=>{if(!tracks[k]||tracks[k].length<s[k].length)tracks[k]=s[k]});saveNow();refreshAll();syMsg('Eigene Sicherung eingelesen: '+nf(h.length)+' Häuser.');return true}
+  const old=remote[d.dev];if(old&&old.t>d.t){syMsg('Von '+nm+' ist schon ein neuerer Stand da ('+when(old.t)+').',true);return false}
+  remote[String(d.dev||nm)]={n:nm,t:+d.t||Date.now(),h:h,s:s};refreshAll();
+  syMsg('Stand von '+nm+' eingelesen: '+nf(h.length)+' Häuser, '+(n=>n+(n===1?' Laufweg.':' Laufwege.'))(Object.keys(s).length));return true};
+window.__onShareErr=()=>syMsg('Teilen hat nicht geklappt.',true);
+try{$('me').value=localStorage.getItem(NKEY)||''}catch(e){}
+$('me').addEventListener('change',()=>{try{localStorage.setItem(NKEY,$('me').value.trim())}catch(e){}});
+$('syout').addEventListener('click',()=>{
+  const txt=exportState(),fn='flyer-stand-'+(($('me').value.trim()||'partner').replace(/[^A-Za-z0-9]+/g,'')||'partner')+'.json';
+  if(!hdone.size&&!Object.keys(tracks).length){syMsg('Auf diesem Handy ist noch nichts abgelaufen.',true);return}
+  if(window.AndroidGps&&AndroidGps.share){try{AndroidGps.share(fn,txt);syMsg('Datei erstellt: an den Partner schicken, z. B. per WhatsApp.')}catch(e){syMsg('Teilen hat nicht geklappt.',true)}return}
+  try{const f=new File([txt],fn,{type:'application/json'});
+    if(navigator.canShare&&navigator.canShare({files:[f]})){navigator.share({files:[f],title:'Flyer Olching Stand'}).catch(()=>{});return}
+    const a=document.createElement('a');a.href=URL.createObjectURL(f);a.download=fn;document.body.appendChild(a);a.click();a.remove();syMsg('Datei '+fn+' gespeichert: an den Partner schicken.')}catch(e){syMsg('Teilen hat nicht geklappt.',true)}});
+$('syin').addEventListener('click',()=>{if(window.AndroidGps&&AndroidGps.pick){try{AndroidGps.pick()}catch(e){syMsg('Einlesen hat nicht geklappt.',true)}return}$('syfile').value='';$('syfile').click()});
+$('syfile').addEventListener('change',e=>{const f=e.target.files&&e.target.files[0];if(!f)return;const r=new FileReader();r.onload=()=>window.__onImport(String(r.result));r.onerror=()=>syMsg('Datei konnte nicht gelesen werden.',true);r.readAsText(f)});
+$('sylist').addEventListener('click',e=>{const b=e.target.closest('button[data-d]');if(!b)return;delete remote[b.dataset.d];refreshAll();syMsg('Stand entfernt. Die eigenen Laufwege bleiben.')});
+syList();
 $('list').addEventListener('click',e=>{const rs=e.target.closest('.rs');if(rs&&sel!==null){const k=+rs.dataset.r;housesOf(sel,k).forEach(m=>hdone.delete(m._i));delete tracks[plan.zones[sel].id+'-'+k];saveNow();drawWalks();drawRoute(false);render();return}const g=e.target.closest('.go');if(g){startNav(+g.dataset.k);return}const li=e.target.closest('li[data-s]');if(li&&nav){nav.i=+li.dataset.s;drawRoute(true);render();return}const b=e.target.closest('.zh');if(b)select(+b.dataset.i)});
 $('list').addEventListener('change',e=>{const c=e.target;if(c.dataset&&c.dataset.id){const id=+c.dataset.id;c.checked?done.add(id):done.delete(id);saveDone();render()}});
 $('q').addEventListener('input',()=>plan&&render());

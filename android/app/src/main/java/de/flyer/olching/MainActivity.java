@@ -2,6 +2,7 @@ package de.flyer.olching;
 
 import android.Manifest;
 import android.app.Activity;
+import android.content.ClipData;
 import android.content.Intent;
 import android.content.pm.PackageManager;
 import android.net.Uri;
@@ -16,6 +17,15 @@ import android.webkit.WebSettings;
 import android.webkit.WebView;
 import android.webkit.WebViewClient;
 
+import androidx.core.content.FileProvider;
+
+import org.json.JSONObject;
+
+import java.io.ByteArrayOutputStream;
+import java.io.File;
+import java.io.FileOutputStream;
+import java.io.InputStream;
+import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.Locale;
 
@@ -25,6 +35,8 @@ public class MainActivity extends Activity {
     private WebView web;
     private TextToSpeech tts;
     private boolean ttsReady;
+    private boolean pageReady;
+    private String pendingImport;
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -46,6 +58,16 @@ public class MainActivity extends Activity {
                 try { startActivity(new Intent(Intent.ACTION_VIEW, u)); } catch (Exception ignored) { }
                 return true;
             }
+
+            @Override
+            public void onPageFinished(WebView view, String url) {
+                pageReady = true;
+                if (pendingImport != null) {
+                    String t = pendingImport;
+                    pendingImport = null;
+                    deliver(t);
+                }
+            }
         });
         web.loadUrl("file:///android_asset/index.html");
 
@@ -58,6 +80,45 @@ public class MainActivity extends Activity {
 
         LocationService.listener = (seq, lat, lon, acc) -> runOnUiThread(() ->
                 web.evaluateJavascript("window.__onNativePos&&window.__onNativePos(" + seq + "," + lat + "," + lon + "," + acc + ")", null));
+        handleIntent(getIntent());
+    }
+
+    @Override
+    protected void onNewIntent(Intent intent) {
+        super.onNewIntent(intent);
+        handleIntent(intent);
+    }
+
+    /** A shared progress file opened with this app, or sent to it. */
+    private void handleIntent(Intent intent) {
+        if (intent == null || intent.getAction() == null) return;
+        Uri u = null;
+        if (Intent.ACTION_VIEW.equals(intent.getAction())) u = intent.getData();
+        else if (Intent.ACTION_SEND.equals(intent.getAction())) u = intent.getParcelableExtra(Intent.EXTRA_STREAM);
+        if (u != null) importFrom(u);
+    }
+
+    private void importFrom(Uri u) {
+        String text = null;
+        try (InputStream in = getContentResolver().openInputStream(u)) {
+            ByteArrayOutputStream out = new ByteArrayOutputStream();
+            byte[] buf = new byte[16384];
+            int n;
+            while (in != null && (n = in.read(buf)) > 0 && out.size() < 8000000) out.write(buf, 0, n);
+            text = new String(out.toByteArray(), StandardCharsets.UTF_8);
+        } catch (Exception ignored) { }
+        if (text == null) text = "";
+        if (pageReady) deliver(text); else pendingImport = text;
+    }
+
+    private void deliver(String text) {
+        web.evaluateJavascript("window.__onImport&&window.__onImport(" + JSONObject.quote(text) + ")", null);
+    }
+
+    @Override
+    protected void onActivityResult(int requestCode, int resultCode, Intent data) {
+        super.onActivityResult(requestCode, resultCode, data);
+        if (requestCode == 2 && resultCode == RESULT_OK && data != null && data.getData() != null) importFrom(data.getData());
     }
 
     private void startGps() {
@@ -119,6 +180,41 @@ public class MainActivity extends Activity {
         public void vibrate() {
             Vibrator v = (Vibrator) getSystemService(VIBRATOR_SERVICE);
             if (v != null) v.vibrate(VibrationEffect.createWaveform(new long[]{0, 250, 120, 250}, -1));
+        }
+
+        /** Writes the progress file and opens the share sheet. */
+        @JavascriptInterface
+        public void share(String name, String json) {
+            try {
+                File dir = new File(getCacheDir(), "share");
+                dir.mkdirs();
+                File f = new File(dir, name.replaceAll("[^A-Za-z0-9._-]", "_"));
+                try (FileOutputStream o = new FileOutputStream(f)) {
+                    o.write(json.getBytes(StandardCharsets.UTF_8));
+                }
+                Uri u = FileProvider.getUriForFile(MainActivity.this, "de.flyer.olching.files", f);
+                Intent i = new Intent(Intent.ACTION_SEND);
+                i.setType("application/json");
+                i.putExtra(Intent.EXTRA_STREAM, u);
+                i.setClipData(ClipData.newRawUri("", u));
+                i.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+                runOnUiThread(() -> startActivity(Intent.createChooser(i, "Stand teilen")));
+            } catch (Exception e) {
+                runOnUiThread(() -> web.evaluateJavascript("window.__onShareErr&&window.__onShareErr()", null));
+            }
+        }
+
+        /** Lets the user pick a received progress file. */
+        @JavascriptInterface
+        public void pick() {
+            runOnUiThread(() -> {
+                try {
+                    Intent i = new Intent(Intent.ACTION_OPEN_DOCUMENT);
+                    i.addCategory(Intent.CATEGORY_OPENABLE);
+                    i.setType("*/*");
+                    startActivityForResult(i, 2);
+                } catch (Exception ignored) { }
+            });
         }
 
         @JavascriptInterface
