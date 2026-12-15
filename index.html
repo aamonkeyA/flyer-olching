@@ -211,8 +211,49 @@ function assignColors(){
   });
 }
 
+// Two fingers: one gesture either zooms or turns the map, decided by what the fingers do first.
+function initGesture(){
+  if(map.touchGestures)map.touchGestures.disable();
+  if(map.touchZoom)map.touchZoom.disable();
+  const el=map.getContainer();el.style.touchAction='none';
+  let g=null,raf=0;
+  const read=e=>{const a=map.mouseEventToContainerPoint(e.touches[0]),b=map.mouseEventToContainerPoint(e.touches[1]);return{mid:a.add(b)._divideBy(2),dist:Math.max(1,a.distanceTo(b)),ang:Math.atan2(b.y-a.y,b.x-a.x)*180/Math.PI}};
+  const dAng=(a,b)=>((a-b+540)%360)-180;
+  const lockZoom=t=>{g.mode='z';g.dist=t.dist;g.zoom0=map.getZoom();g.pin=map.containerPointToLatLng(t.mid);g.cp=map.getSize()._divideBy(2)};
+  const lockRot=t=>{g.mode='r';g.ang=t.ang;g.b0=map.getBearing();map._gRot=true};
+  const move=e=>{
+    if(!g||!e.touches||e.touches.length!==2)return;
+    L.DomEvent.preventDefault(e);
+    const t=read(e);
+    if(!g.mode){const da=Math.abs(dAng(t.ang,g.ang)),ds=Math.abs(Math.log(t.dist/g.dist));
+      if(da>10&&da>ds*90)lockRot(t);else if(ds>.07)lockZoom(t);else return}
+    if(g.mode==='r'){g.b=g.b0+dAng(t.ang,g.ang);cancelAnimationFrame(raf);raf=requestAnimationFrame(()=>{if(g&&g.mode==='r')map.setBearing(g.b)});return}
+    let z=map.getScaleZoom(t.dist/g.dist,g.zoom0);z=Math.max(map.getMinZoom(),Math.min(map.getMaxZoom(),z));
+    const d=t.mid.subtract(g.cp),al=-map.getBearing()*Math.PI/180,dr=d.rotate?d.rotate(al):d;
+    g.z=z;g.c=map.unproject(map.project(g.pin,z).subtract(dr),z);
+    if(!g.moved){map._moveStart(true,false);g.moved=true}
+    cancelAnimationFrame(raf);raf=requestAnimationFrame(()=>{if(g&&g.mode==='z')map._move(g.c,g.z,{pinch:true,round:false},undefined)});
+  };
+  const end=()=>{
+    if(!g)return;const o=g;g=null;cancelAnimationFrame(raf);
+    L.DomEvent.off(document,'touchmove',move);L.DomEvent.off(document,'touchend touchcancel',end);
+    if(o.mode==='r'){map._gRot=false;if(o.b!==undefined)map.setBearing(Math.abs(dAng(o.b,0))<6?0:o.b)}
+    else if(o.mode==='z'&&o.moved){if(map.options.zoomAnimation)map._animateZoom(o.c,map._limitZoom(o.z),true,false);else map._resetView(o.c,map._limitZoom(o.z))}
+  };
+  L.DomEvent.on(el,'touchstart',e=>{
+    if(!e.touches||e.touches.length!==2||map._animatingZoom||g)return;
+    const t=read(e);g={mode:'',ang:t.ang,dist:t.dist,moved:false};map._stop();
+    L.DomEvent.on(document,'touchmove',move);L.DomEvent.on(document,'touchend touchcancel',end);
+    L.DomEvent.preventDefault(e);
+  });
+}
 function initMap(){
-  map=L.map('map',{preferCanvas:true,minZoom:12,maxZoom:19,zoomSnap:.5,rotate:true,bearing:0,touchRotate:true,shiftKeyRotate:true,rotateControl:{closeOnZeroBearing:true}});
+  const ROT=!!L.Map.prototype.setBearing;
+  if(ROT&&!L.Renderer.prototype._fly){const ge=L.Renderer.prototype.getEvents;
+    // while two fingers turn the map, repaint the canvas only every 12 degrees
+    L.Renderer.include({_fly:true,getEvents(){const ev=ge.call(this),r=ev.rotate;if(r)ev.rotate=function(){const m=this._map,b=m.getBearing();if(m._gRot&&this._lb!==undefined&&Math.abs((b-this._lb+540)%360-180)<12)return;this._lb=b;r.call(this)};return ev}})}
+  map=L.map('map',{renderer:L.canvas({padding:ROT?.3:.1}),preferCanvas:true,minZoom:12,maxZoom:19,zoomSnap:ROT?0:.5,rotate:true,bearing:0,touchRotate:false,touchZoom:!ROT,shiftKeyRotate:true,rotateControl:{closeOnZeroBearing:true}});
+  if(ROT)initGesture();
   map.attributionControl.setPrefix('').addAttribution('© <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>, 12/2026');
   const ni={interactive:false};
   L.polyline(base.boundary,{...ni,color:'#8b97a3',weight:1.5,dashArray:'6 5'}).addTo(map);
