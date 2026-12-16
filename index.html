@@ -79,6 +79,9 @@ body.full #map{position:fixed;left:0;top:0;right:0;bottom:0;width:auto;height:au
 .nt{flex:1;min-width:150px}
 .nt b{display:block;font:700 16px/1.2 var(--display);overflow-wrap:anywhere}
 .nt span{font-size:12.5px;color:var(--muted)}
+#navp{display:inline-block;font:700 13px/1.5 var(--body);font-style:normal;padding:0 9px;border-radius:10px;margin:2px 0;background:#e3e8ee;color:var(--ink)}
+#navp.both{background:#f5a300}
+.nt span{display:block}
 .nb{display:flex;gap:6px}
 .nb button{font:600 14px var(--body);padding:9px 12px;border-radius:8px;border:1px solid var(--line);background:#fff;color:var(--ink);cursor:pointer}
 .nb button:disabled{opacity:.4}
@@ -359,6 +362,23 @@ function arrows(route,col){
   }
 }
 let nav=null;
+// Which parts of a round are walked once (serve both sides) and which twice (one side per pass).
+function passInfo(t){
+  if(t._pi)return t._pi;
+  const r=t.route,P=[],S=[],V=[];let cum=0;
+  for(let i=0;i<r.length-1;i++){const a=r[i],b=r[i+1],len=dm(a,b),n=Math.max(1,Math.round(len/4));
+    for(let q=0;q<n;q++){const f=q/n;P.push([a[0]+(b[0]-a[0])*f,a[1]+(b[1]-a[1])*f]);S.push(cum+len*f);V.push(i)}cum+=len}
+  P.push(r[r.length-1]);S.push(cum);V.push(r.length-1);
+  const n=P.length,c=new Uint8Array(n);
+  for(let i=0;i<n;i++){let later=false,earlier=false;
+    for(let j=0;j<n;j++){const ds=S[j]-S[i];if(Math.abs(ds)>16&&Math.abs(P[i][0]-P[j][0])<1e-4&&dm(P[i],P[j])<8){if(ds>0){later=true;break}earlier=true}}
+    c[i]=later?1:earlier?2:0}
+  for(let a=0;a<n;){let b=a;while(b<n&&c[b]===c[a])b++;if(b-a<5&&a>0)c.fill(c[a-1],a,b);a=b}
+  const runs=[],cv=new Uint8Array(r.length);let once=0;
+  for(let a=0;a<n;){let b=a;while(b<n&&c[b]===c[a])b++;if(c[a]===0){runs.push(P.slice(a,Math.min(n,b+1)));once+=S[Math.min(n-1,b)]-S[a]}a=b}
+  for(let i=n-1;i>=0;i--)cv[V[i]]=c[i];
+  return t._pi={runs:runs,cv:cv,once:once,len:cum};
+}
 function legOf(t,i){const a=t.streets[i][6]||0,b=i+1<t.streets.length?t.streets[i+1][6]:t.route.length-1;return t.route.slice(a,Math.max(b,a)+1)}
 function startNav(k){
   $('who').value='AB'[k];nav={k:k,i:0,p:0,off:0};navHouses=housesOf(sel,k);
@@ -383,12 +403,13 @@ function trackPos(ll,acc){
   if(j<0) return;
   if(nav.off>=5){nav.off=0;navBar()}
   nav.off=0;if(dm(ll,r[j+1])<10)j++;nav.p=j;
+  if(passInfo(t).cv[j]!==nav.pc)navBar();
   let i=0;t.streets.forEach((s,x)=>{if((s[6]||0)<=j)i=x});
   if(i!==nav.i){nav.i=i;drawRoute(false);render();const s=t.streets[i];say('Weiter: '+s[0]+', Hausnummern '+s[1].replace('–',' bis '))}
 }
 function initNav(){
   const el=document.createElement('div');el.id='nav';el.hidden=true;
-  el.innerHTML='<div class="nt"><b id="navt"></b><span id="navs"></span></div><div class="nb"><button type="button" id="np">Zurück</button><button type="button" id="nn">Weiter</button><button type="button" id="nx">Beenden</button></div>';
+  el.innerHTML='<div class="nt"><b id="navt"></b><i id="navp"></i><span id="navs"></span></div><div class="nb"><button type="button" id="np">Zurück</button><button type="button" id="nn">Weiter</button><button type="button" id="nx">Beenden</button></div>';
   $('map').appendChild(el);L.DomEvent.disableClickPropagation(el);
   $('np').addEventListener('click',()=>stepNav(-1));$('nn').addEventListener('click',()=>stepNav(1));$('nx').addEventListener('click',endNav);
 }
@@ -398,6 +419,8 @@ function navBar(){
   const z=plan.zones[sel],t=z.tours[nav.k],s=t.streets[nav.i],nx=t.streets[nav.i+1];
   el.hidden=false;
   $('navt').textContent=(nav.i+1)+' von '+t.streets.length+' · '+s[0]+' '+s[1];
+  const pc=passInfo(t).cv[Math.min(t.route.length-1,nav.p||0)],np=$('navp');nav.pc=pc;
+  np.textContent=pc===0?'Beide Straßenseiten':pc===1?'Nur eine Seite · du kommst hier zurück':'Rückweg · andere Seite';np.className=pc===0?'both':'';
   const oc=openOf(sel,nav.k);
   $('navs').textContent=(nav.off>=5?'Abseits der Route · ':'')+'danach '+(nx?nx[0]:'zurück zum Auto')+' · offen '+oc[0]+' von '+oc[1]+' Häusern';
   $('np').disabled=nav.i===0;$('nn').disabled=!nx;
@@ -410,6 +433,7 @@ function drawRoute(fit){
   let b=L.latLngBounds([z.park.ll]);
   z.tours.forEach((t,k)=>{
     if(!show(k)) return;
+    passInfo(t).runs.forEach(q=>L.polyline(q,{...ni,color:'#f5a300',weight:21,opacity:.55,lineCap:'round'}).addTo(routeLayer));
     if(nav){
       const leg=legOf(t,nav.i),nxt=nav.i+1<t.streets.length?legOf(t,nav.i+1):null;
       L.polyline(t.route,{...ni,color:col,weight:2,opacity:.25}).addTo(routeLayer);
@@ -486,6 +510,7 @@ function render(){
     +'<li>Briefkästen mit „Keine Werbung“ auslassen, Firmen ebenfalls.</li>'
     +'<li>„Runde starten“ führt Straße für Straße durch die Runde: schwarz ist das aktuelle Stück, grau das nächste. Mit Standort schaltet die Karte selbst weiter, ohne Standort tippst du auf „Weiter“. Ansagen der nächsten Straße lassen sich oben einschalten.</li>'
     +'<li>Ab „Runde starten“ wird dein Weg blau aufgezeichnet und auf diesem Handy gespeichert. Die blauen Linien bleiben auch in der Gesamtübersicht sichtbar. Jedes Haus, an dem du auf 20 Meter vorbeikommst, wird grau. Farbig bleibt, was noch offen ist. Ein Tipp auf ein Haus hakt es von Hand ab oder wieder an.</li>'
+    +'<li><b style="background:#f5a300;border-radius:4px;padding:0 4px">Orange unterlegt</b>: Hier kommt ihr nur einmal vorbei, also beide Straßenseiten bedienen. Ohne Orange lauft ihr die Strecke hin und zurück, pro Durchgang reicht eine Seite.</li>'
     +'<li>Die Zahlen auf der Karte sind die Straßen in der Reihenfolge der Liste, die Pfeile zeigen die Laufrichtung.</li>'
     +'<li>Beide Runden enden wieder am Auto. Wer früher fertig ist, läuft der anderen Runde vom Ende her entgegen.</li></ol>'
     +'<p>Große Punkte sind Mehrfamilienhäuser. Graue Punkte sind '+nf(plan.meta.scattered)+' Briefkästen in Randlage (östliche Ortsteile um Graßlfing und Einzelhöfe), die zu Fuß zu viel Weg kosten. Sie sind nicht eingeplant. Fahrt sie am Ende mit dem Auto ab, wenn Flyer übrig sind. „Bk.“ ist die geschätzte Zahl der Briefkästen aus Gebäudegröße und Gebäudetyp, die echte Zahl kann je Haus abweichen.</p></div>';
